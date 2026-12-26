@@ -16,8 +16,10 @@ from knott.models import (
     EntityRecord,
     EntityRef,
     EnumOption,
+    ExportedEntity,
     FilenamePart,
     FilenamePattern,
+    FileValue,
     FixedEntity,
     InitResult,
     Issue,
@@ -43,6 +45,7 @@ from knott.models import (
     UnchangedLink,
     UpdatedLink,
     ValidationResult,
+    VaultExport,
 )
 
 __all__ = [
@@ -52,6 +55,8 @@ __all__ = [
     "EntityRecord",
     "EntityRef",
     "EnumOption",
+    "ExportedEntity",
+    "FileValue",
     "FilenamePart",
     "FilenamePattern",
     "FixedEntity",
@@ -85,6 +90,7 @@ __all__ = [
     "UnchangedLink",
     "UpdatedLink",
     "ValidationResult",
+    "VaultExport",
     "VaultNotFoundError",
     "version",
 ]

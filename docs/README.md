@@ -29,7 +29,7 @@ This README has no frontmatter, so Knott treats it as an ordinary note.
 
 ## Commands
 
-[init](commands/init.md) · [validate](commands/validate.md) · [types](commands/types.md) · [migrate](commands/migrate.md) · [version](commands/version.md) · [skill](commands/skill.md) · [view](commands/view.md) · [refs](commands/refs.md) · [list](commands/list.md) · [show](commands/show.md) · [mv](commands/mv.md) · [loops](commands/loops.md)
+[init](commands/init.md) · [validate](commands/validate.md) · [types](commands/types.md) · [migrate](commands/migrate.md) · [version](commands/version.md) · [skill](commands/skill.md) · [view](commands/view.md) · [refs](commands/refs.md) · [list](commands/list.md) · [show](commands/show.md) · [export](commands/export.md) · [mv](commands/mv.md) · [loops](commands/loops.md)
 
 ## Issue codes
 
@@ -85,6 +85,7 @@ Wanted work starts as an **intent** in [intents/](intents/): the need, an exampl
 18. [Move a file and rewrite the links to it](specs/0018-move-entities.md)
 19. [Included folders](specs/0019-included-folders.md)
 20. [Artifact types](specs/0020-artifact-types.md)
+21. [Export the vault with content fingerprints](specs/0021-export-the-vault.md)
 
 ### Intents
 

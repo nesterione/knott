@@ -147,12 +147,11 @@ def _resolve_path(
             f"`{path}` resolves through a symlink to a path outside the vault root",
         )
     _check_exists(vault_root, path, target, list_dir)
-    if accept:
+    if not accepts(accept, target):
         extension = file_extension(posixpath.basename(target))
-        if extension not in accept:
-            expected = " or ".join(f"`.{e}`" for e in accept)
-            actual = f"is `.{extension}`" if extension else "has no extension"
-            raise LinkError(EXTENSION_MISMATCH, f"expects {expected}, but `{path}` {actual}")
+        expected = " or ".join(f"`.{e}`" for e in accept)
+        actual = f"is `.{extension}`" if extension else "has no extension"
+        raise LinkError(EXTENSION_MISMATCH, f"expects {expected}, but `{path}` {actual}")
     return ResolvedFile(value=path, connector=None, target=target)
 
 
@@ -172,6 +171,11 @@ def _check_exists(vault_root: Path, path: str, target: str, list_dir: ListDir) -
         raise LinkError(NOT_FOUND, f"`{path}` is a folder, not a file (resolved to `{target}`)")
     if not current.is_file():
         raise LinkError(NOT_FOUND, f"`{path}` does not exist (resolved to `{target}`)")
+
+
+def accepts(accept: tuple[str, ...], target: str) -> bool:
+    """Whether the file ``target`` has an extension in ``accept`` (empty: any)."""
+    return not accept or file_extension(posixpath.basename(target)) in accept
 
 
 def file_extension(name: str) -> str:

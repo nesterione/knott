@@ -29,6 +29,7 @@ vault.ontology()                    # Ontology(vault, types, schema_issues, rela
 vault.refs("concepts/kid.md")       # Refs(entity, groups): who references it; also "kid:<uuid>"
 vault.entities("spec", where={"status": "draft"})  # [EntityRecord(path, type, kid, properties), …]
 vault.show("concepts/kid.md")       # EntityDetail(entity, references, referenced_by, body)
+vault.export(body=True)             # VaultExport(format, types, bodies, validation, entities): the whole vault
 vault.move("specs/a.md", "archive/a.md")  # MoveResult(from_, to, kid, dry_run, updated, …); writes
 vault.loops()                       # [LoopReport(loop, stages, exits, unplaced), …]; loops("name") for one
 vault.migrate()                     # convert .knott/schemas/; MigrateResult(written, removed, list_fields)
@@ -95,6 +96,28 @@ detail.body                               # the body, verbatim; None when blank 
 
 `OutgoingRef.error` is the issue code `validate()` reports for that value (`relation-target-not-found`, `relation-target-type-mismatch`, …), or `None`. `path`, `type` and `kid` are `None` when the value resolves to no file; `type` and `kid` are `None` when the file is not an entity. `show()` raises as `refs()` does.
 
+## The whole vault at once
+
+`export()` returns what [`knott export`](../commands/export.md) prints: every entity in full and the validation result, from one read of each file. Use it instead of one `show()` per entity; each `show()` reads the whole vault to find incoming links.
+
+```python
+export = vault.export(body=True)        # or export("spec"), export(["spec", "intent"])
+if not export.validation.ok:            # ValidationResult of the whole vault
+    raise SystemExit(export.validation.issues)
+for entity in export.entities:          # ordered by path
+    entity.path, entity.type, entity.kid
+    entity.fingerprint                  # "sha256:…": changes with the frontmatter or the body
+    entity.properties                   # every key but `type` and `kid`, as from show()
+    entity.references                   # [OutgoingRef(field, relation, value, path, type, kid, error), …]
+    entity.files                        # [FileValue(field, value, path, connector, error), …]
+    entity.body                         # None when blank, or without body=True
+```
+
+- `types` is one type or several; subtypes are included. A type no concept defines raises `KnottError`. Validation problems never raise.
+- `FileValue.path` is the vault-relative path of an existing file. It is `None` for a URI, whose `connector` is set, and for a value that names no file, whose `error` is set.
+- `export.model_dump(mode="json")` is the JSON document of the command.
+- **The fingerprint covers the entity's own file only.** A renamed file keeps it, and so does an entity whose `kid:` target moved: to store resolved references, compare `references` and `files` too. See [Fingerprints](../commands/export.md#fingerprints).
+
 ## Moving a file
 
 `move()` is [`knott mv`](../commands/mv.md): it moves one Markdown file and rewrites the links the move would break. It is the one method besides `validate(fix=True)`, `init()` and `migrate()` that writes.
@@ -138,13 +161,15 @@ It doesn't validate, and raises `PathNotFoundError`, `PathOutsideVaultError` or 
 
 ```
 src/knott/
-  api.py        Knott class: open / init / migrate / validate / types / schemas / schema_issues / ontology / refs / entities / show / move / loops
+  api.py        Knott class: open / init / migrate / validate / types / schemas / schema_issues / ontology / refs / entities / show / export / move / loops
   cli.py        thin Typer adapter
   view.py       render_ontology(): Ontology → self-contained HTML (template in _view/)
   models.py     Issue, Stats, ValidationResult, SchemaInfo, InitResult, MigrateResult,
                 Ontology, OntologyType, OntologyAttribute, RelationDefinition,
                 ConnectorDefinition, EnumOption,
                 Refs, EntityRef, RefGroup, Ref,
+                EntityRecord, EntityDetail, OutgoingRef,
+                VaultExport, ExportedEntity, FileValue,
                 LoopDefinition, LoopStage, LoopNeed, LoopReport, LoopPlacement, LoopEntity
   errors.py     KnottError hierarchy
   schema/       loader (concept files), relations (relation files and their checks),
@@ -152,6 +177,6 @@ src/knott/
                 validator (entities vs schemas), migrate (.knott/schemas/ → concepts)
   vault/        discovery, entity (frontmatter), links (resolve_reference),
                 files (resolve_file), index (the vault's
-                references, built once per run), cycles (relation-cycle), refs (reverse lookup), query (list and show), move (mv),
+                references, built once per run), cycles (relation-cycle), refs (reverse lookup), query (list, show and export), move (mv),
                 loops (placement by stage, loop-stage-unmet)
 ```

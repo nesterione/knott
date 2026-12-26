@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,8 @@ class MarkdownFile:
     scalars: dict[_yaml.KeyPath, _yaml.Loc] = field(default_factory=dict, compare=False)
     """Where every frontmatter value sits in the frontmatter's YAML text (the lines
     between the two ``---``, joined by ``\n``), by key path."""
+    text: str = field(default="", repr=False, compare=False)
+    """The whole file, without a byte order mark, when it has a frontmatter mapping."""
     error: str | None = None
     error_line: int | None = None
 
@@ -69,6 +72,14 @@ def markdown_body(text: str) -> str | None:
     end = lines.index(FRONTMATTER_DELIMITER, 1)
     body = "\n".join(lines[end + 1 :])
     return body if body.strip() else None
+
+
+def content_fingerprint(text: str) -> str:
+    """The fingerprint of a file's text (spec 0021): SHA-256 of its UTF-8 bytes, with
+    ``\\r\\n`` read as ``\\n`` and without a byte order mark, so a checkout that
+    converts line endings gives the same one."""
+    normalized = _LINE_BREAK.sub("\n", text.removeprefix("\ufeff"))
+    return "sha256:" + hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def read_markdown(abs_path: Path, rel_path: str) -> MarkdownFile:
@@ -137,4 +148,5 @@ def parse_markdown(text: str, rel_path: str) -> MarkdownFile:
         lines=value_lines,
         raws=raws,
         scalars=doc.locs,
+        text=text,
     )

@@ -216,6 +216,8 @@ Ask knott instead of grepping frontmatter or reading whole files:
 
 Neither command validates, and neither writes.
 
+`knott export [TYPE]... [--body]` prints the whole vault as one JSON document, with a content fingerprint per entity and the validation result. It is for a program that keeps a copy of the vault; to answer a question, use `list` and `show`, whose output is far smaller.
+
 ## Commands
 
 ```sh
@@ -227,6 +229,7 @@ knott validate --fix [PATH...]   # add a kid to entities that have none, then va
 knott refs PATH [--format json]  # who references an entity (PATH or kid:<uuid>), by relation
 knott list [TYPE] [--where KEY=VALUE] [--fields a,b] [--format json]  # entities of a type, filtered
 knott show PATH [--body] [--format json]  # one entity: properties, links out (resolved) and in
+knott export [TYPE]... [--body]  # the vault as one JSON document, for programs (exit 1 if invalid)
 knott mv SOURCE DEST [--dry-run]  # move or rename a file and rewrite the links to it
 knott loops [NAME] [--format json]  # entities by stage of a loop, and what each still needs
 knott init [PATH]                # create .knott/ (never overwrites)

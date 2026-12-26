@@ -33,9 +33,10 @@ from knott.models import (
     SchemaInfo,
     Stats,
     ValidationResult,
+    VaultExport,
 )
 from knott.schema.filenames import FilenameDef
-from knott.schema.loader import load_definitions, load_ontology, load_schemas
+from knott.schema.loader import Definitions, load_definitions, load_ontology, load_schemas
 from knott.schema.migrate import migrate_vault
 from knott.schema.models import (
     AttributeDef,
@@ -69,6 +70,7 @@ from knott.vault.query import (
     Filter,
     check_fields,
     entity_record,
+    exported_entity,
     filter_from_text,
     filter_from_value,
     full_record,
@@ -388,6 +390,48 @@ class Knott:
             body=None if text is None else markdown_body(text),
         )
 
+    def export(
+        self, types: str | Sequence[str] | None = None, *, body: bool = False
+    ) -> VaultExport:
+        """Every entity in full, with the validation result, in one pass (spec 0021).
+
+        With ``types``, the entities of those types and their subtypes. Each entity
+        has its properties, outgoing references and file values, resolved, and a
+        fingerprint of its own file, frontmatter and body; ``body=True`` adds the
+        body, verbatim. ``validation`` always covers the whole vault: check
+        ``export.validation.ok`` to refuse an invalid one. An entity whose
+        frontmatter cannot be read is missing from ``entities`` and has an
+        `entity-invalid-frontmatter` issue. A vault with the legacy layout has that
+        one issue and no entities.
+
+        Validation problems are returned as data. Raises ``KnottError`` for a type
+        no concept defines.
+        """
+        wanted = [types] if isinstance(types, str) else types
+        loaded = load_definitions(self.root)
+        session = self._session(loaded.schemas, loaded.connectors)
+        legacy = any(i.code == "schema-legacy-layout" for i in loaded.issues)
+        if wanted is not None and not legacy:
+            for name in wanted:
+                self._type_schema(loaded.schemas, name, False)
+        validation = self._check(loaded, session, None)
+        entities = []
+        for rel_path in [] if legacy else session.all_markdown:
+            entity = session.lookup(rel_path)
+            if entity.error is not None or not entity.is_entity:
+                continue
+            if wanted is not None:
+                own = session.schemas.get(entity.type) if isinstance(entity.type, str) else None
+                if own is None or not any(own.is_a(name) for name in wanted):
+                    continue
+            entities.append(exported_entity(session, entity, body))
+        return VaultExport(
+            types=None if wanted is None else sorted(set(wanted)),
+            bodies=body,
+            validation=validation,
+            entities=entities,
+        )
+
     def move(self, source: str | Path, dest: str | Path, *, dry_run: bool = False) -> MoveResult:
         """Move or rename one Markdown file and rewrite the links the move would
         break (spec 0018): references and file values that name it in other entities'
@@ -481,11 +525,16 @@ class Knott:
 
     def _validate(self, paths: Sequence[str | Path] | None) -> ValidationResult:
         loaded = load_definitions(self.root)
-        schemas, relation_defs, issues = loaded.schemas, loaded.relations, loaded.issues
+        return self._check(loaded, self._session(loaded.schemas, loaded.connectors), paths)
+
+    def _check(
+        self, loaded: Definitions, session: VaultSession, paths: Sequence[str | Path] | None
+    ) -> ValidationResult:
+        """Validate what ``session`` reads; every file it parses stays there for the caller."""
+        schemas, relation_defs, issues = loaded.schemas, loaded.relations, list(loaded.issues)
         if any(i.code == "schema-legacy-layout" for i in issues):
             # Every entity would also be `entity-unknown-type`; report only the cause.
             return ValidationResult(issues=issues, stats=Stats(schemas=0, entities=0, relations=0))
-        session = self._session(schemas, loaded.connectors)
         all_markdown = session.all_markdown
 
         if paths is None:
