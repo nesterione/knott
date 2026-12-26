@@ -465,6 +465,79 @@ class EntityDetail(_Frozen):
     """The body, verbatim, when asked for; None when blank or not asked for."""
 
 
+class FileValue(_Frozen):
+    """One value of a declared file property of an entity (spec 0021)."""
+
+    field: str
+    """Where the value sits: ``photo``, ``attachments[0]``, ``takes[1].audio``."""
+    value: Any
+    """The value as written."""
+    path: str | None
+    """Vault-relative path of the existing file the value names; None for a URI and
+    for a value that names no file in the vault."""
+    connector: str | None
+    """The connector a URI names; None for a path."""
+    error: str | None
+    """The issue code `validate` reports for this value; None when it has none."""
+
+    @field_serializer("value", when_used="json")
+    def _value_json(self, value: Any) -> Any:
+        return _json_value(value)
+
+
+class ExportedEntity(_Frozen):
+    """One entity in full, as `Knott.export()` returns it (spec 0021)."""
+
+    path: str
+    """Vault-relative POSIX path."""
+    type: str
+    """The frontmatter `type` as written; a non-string in YAML form."""
+    kid: str | None
+    """The entity's `kid`, when it has a valid one."""
+    fingerprint: str
+    """``sha256:<hex>`` of the entity's own file, frontmatter and body. It does not
+    cover the path, nor anything read from other files: `references` can change
+    while it stays the same."""
+    properties: dict[str, Any]
+    """Every frontmatter key but `type` and `kid`, as in `EntityRecord`."""
+    references: list[OutgoingRef]
+    """Outgoing references, in schema order."""
+    files: list[FileValue]
+    """Values of file properties, in schema order."""
+    body: str | None
+    """The body, verbatim; None when blank, or when the export has no bodies."""
+
+    @field_serializer("properties", when_used="json")
+    def _properties_json(self, value: dict[str, Any]) -> Any:
+        return _json_value(value)
+
+
+class VaultExport(_Frozen):
+    """The vault as one document (spec 0021). ``model_dump(mode="json")`` is what
+    `knott export` prints."""
+
+    format: int = 1
+    """The version of the document's format. A new key does not change it; a removed
+    key or a new meaning of an existing one does."""
+    types: list[str] | None
+    """The types asked for, sorted; None for the whole vault."""
+    bodies: bool
+    """Whether the entities carry their bodies."""
+    validation: ValidationResult
+    """The result of validating the whole vault, whatever `types` is."""
+    entities: list[ExportedEntity]
+    """Ordered by path."""
+
+    @field_serializer("validation", when_used="json")
+    def _validation_json(self, value: ValidationResult) -> dict[str, Any]:
+        """The shape of `knott validate --format json`."""
+        return {
+            "ok": value.ok,
+            "stats": value.stats.model_dump(),
+            "issues": [issue.model_dump() for issue in value.issues],
+        }
+
+
 class UpdatedLink(_Frozen):
     """One link `Knott.move()` rewrote (spec 0018)."""
 

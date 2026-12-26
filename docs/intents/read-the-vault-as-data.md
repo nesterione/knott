@@ -33,9 +33,7 @@ In this folder:
 
 ## Open questions
 
-Listing and showing entities are answered by [spec 0016](../specs/0016-list-and-show-entities.md), and one type's details from `knott types NAME` by [spec 0017](../specs/0017-types-for-one-type.md). Left for later specs:
+Listing and showing entities are answered by [spec 0016](../specs/0016-list-and-show-entities.md), and one type's details from `knott types NAME` by [spec 0017](../specs/0017-types-for-one-type.md). An export of the whole vault as one document, with the validation result and a content fingerprint per entity, is [spec 0021](../specs/0021-export-the-vault.md). Left for later specs:
 
-- An export of the whole vault as one versioned JSON document, with the validation result attached.
-- A content fingerprint per entity, so a consumer can sync only what changed.
 - Following chains of links: a neighbourhood to depth N, a path between two entities, entities nobody references.
 - Filters beyond equality: comparisons on dates and numbers, "or", filters on nested fields.

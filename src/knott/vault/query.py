@@ -1,4 +1,5 @@
-"""Reading entities as data: records, property filters and outgoing references (spec 0016).
+"""Reading entities as data: records, property filters, outgoing references (spec 0016),
+file values and whole entities for the export (spec 0021).
 
 Nothing here validates. Records hold the frontmatter values as written; a filter
 matches a value only when it has the kind the property declares; the outgoing
@@ -17,7 +18,7 @@ from typing import Any
 
 from knott._yaml import KeyPath
 from knott.errors import KnottError
-from knott.models import EntityRecord, OutgoingRef
+from knott.models import EntityRecord, ExportedEntity, FileValue, OutgoingRef
 from knott.schema.models import (
     AttributeDef,
     EnumShape,
@@ -33,11 +34,13 @@ from knott.schema.models import (
 )
 from knott.schema.validator import (
     format_field_path,
+    holds_files,
     holds_references,
     is_empty,
     type_mismatch,
 )
-from knott.vault.entity import MarkdownFile
+from knott.vault import files
+from knott.vault.entity import MarkdownFile, content_fingerprint, markdown_body
 from knott.vault.index import VaultSession
 from knott.vault.kid import KID_KEY
 from knott.vault.links import INVALID_VALUE, KID_PREFIX, LinkError
@@ -107,6 +110,23 @@ def full_record(session: VaultSession, entity: MarkdownFile) -> EntityRecord:
     assert entity.frontmatter is not None
     names = [name for name in entity.frontmatter if name not in (TYPE_KEY, KID_KEY)]
     return entity_record(session, entity, names)
+
+
+def exported_entity(session: VaultSession, entity: MarkdownFile, body: bool) -> ExportedEntity:
+    """``entity`` in full, from the one read of its file (spec 0021)."""
+    record = full_record(session, entity)
+    assert record.properties is not None
+    schema = session.schemas.get(entity.type) if isinstance(entity.type, str) else None
+    return ExportedEntity(
+        path=record.path,
+        type=record.type,
+        kid=record.kid,
+        fingerprint=content_fingerprint(entity.text),
+        properties=record.properties,
+        references=[] if schema is None else outgoing_references(session, entity, schema),
+        files=[] if schema is None else file_values(session, entity, schema),
+        body=markdown_body(entity.text) if body else None,
+    )
 
 
 def check_fields(fields: list[str]) -> None:
@@ -316,17 +336,58 @@ def filter_from_value(
     return Filter(definition, value)
 
 
-# --- outgoing references -------------------------------------------------------
+# --- outgoing references and files ----------------------------------------------
 
 
 def outgoing_references(
     session: VaultSession, entity: MarkdownFile, schema: Schema
 ) -> list[OutgoingRef]:
     """Every value of ``entity``'s declared reference properties, in schema order."""
-    assert entity.frontmatter is not None
     found: list[OutgoingRef] = []
-    for name, definition in schema.properties.items():
-        found.extend(_walk(session, entity, definition, (name,), entity.frontmatter.get(name)))
+    for shape, at, value in _values(entity, schema, holds_references):
+        if isinstance(shape, ReferenceShape) and isinstance(value, str) and value:
+            found.append(_resolve(session, entity, shape, at, value))
+        else:
+            found.append(
+                OutgoingRef(
+                    field=format_field_path(at),
+                    relation=_relation_of(shape),
+                    value=plain_value(value),
+                    path=None,
+                    type=None,
+                    kid=None,
+                    error=INVALID_VALUE,
+                )
+            )
+    return found
+
+
+def file_values(session: VaultSession, entity: MarkdownFile, schema: Schema) -> list[FileValue]:
+    """Every value of ``entity``'s declared file properties, in schema order (spec 0021)."""
+    found: list[FileValue] = []
+    for shape, at, value in _values(entity, schema, holds_files):
+        path: str | None = None
+        connector: str | None = None
+        error: str | None = files.INVALID_VALUE
+        if isinstance(shape, FileShape) and isinstance(value, str) and value:
+            try:
+                # Without `accept`, so a file with another extension keeps its path.
+                resolved = session.resolve_file(entity.path, value)
+            except LinkError as exc:
+                error = exc.code
+            else:
+                path, connector, error = resolved.target, resolved.connector, None
+                if path is not None and not files.accepts(shape.accept, path):
+                    error = files.EXTENSION_MISMATCH
+        found.append(
+            FileValue(
+                field=format_field_path(at),
+                value=plain_value(value),
+                path=path,
+                connector=connector,
+                error=error,
+            )
+        )
     return found
 
 
@@ -337,49 +398,43 @@ def _relation_of(shape: Shape) -> str | None:
     return shape.relation if isinstance(shape, ReferenceShape) else None
 
 
+Holds = Callable[[Shape], bool]
+"""``holds_references`` or ``holds_files``: which properties a walk reports."""
+
+
+def _values(
+    entity: MarkdownFile, schema: Schema, holds: Holds
+) -> Iterator[tuple[Shape, KeyPath, Any]]:
+    """The values ``holds`` selects in ``entity``'s declared properties, in schema order."""
+    assert entity.frontmatter is not None
+    for name, definition in schema.properties.items():
+        yield from _walk(definition, (name,), entity.frontmatter.get(name), holds)
+
+
 def _walk(
-    session: VaultSession,
-    entity: MarkdownFile,
-    definition: AttributeDef,
-    at: KeyPath,
-    value: Any,
-) -> Iterator[OutgoingRef]:
-    """Mirrors the validator's walk: one row per reference value, and one per value
-    `validate` reports as `relation-invalid-value`."""
+    definition: AttributeDef, at: KeyPath, value: Any, holds: Holds
+) -> Iterator[tuple[Shape, KeyPath, Any]]:
+    """Mirrors the validator's walk: one row per reference or file value, and one per
+    value `validate` reports as malformed, with the shape it was checked against."""
     shape = definition.shape
-
-    def invalid() -> OutgoingRef:
-        return OutgoingRef(
-            field=format_field_path(at),
-            relation=_relation_of(shape),
-            value=plain_value(value),
-            path=None,
-            type=None,
-            kid=None,
-            error=INVALID_VALUE,
-        )
-
     if is_empty(value, shape):
-        # An absent property has no reference; an empty list item or map value is malformed.
-        if definition.name is None and holds_references(shape):
-            yield invalid()
-        return
-    if isinstance(shape, ReferenceShape):
-        yield _resolve(session, entity, shape, at, value) if isinstance(value, str) else invalid()
+        # An absent property has no value; an empty list item or map value is malformed.
+        if definition.name is None and holds(shape):
+            yield shape, at, value
     elif isinstance(shape, ListShape) and type(value) is list:
         for index, item in enumerate(value):
-            yield from _walk(session, entity, shape.items, (*at, index), item)
+            yield from _walk(shape.items, (*at, index), item, holds)
     elif isinstance(shape, ObjectShape) and type(value) is dict:
         for name, field_def in shape.fields.items():
-            yield from _walk(session, entity, field_def, (*at, name), value.get(name))
+            yield from _walk(field_def, (*at, name), value.get(name), holds)
     elif isinstance(shape, MapShape) and type(value) is dict:
         for key, item in value.items():
             if isinstance(key, str):
-                yield from _walk(session, entity, shape.values, (*at, key), item)
-            elif holds_references(shape):
-                yield invalid()
-    elif holds_references(shape):
-        yield invalid()
+                yield from _walk(shape.values, (*at, key), item, holds)
+            elif holds(shape):
+                yield shape, at, value
+    elif holds(shape):
+        yield shape, at, value
 
 
 def _resolve(

@@ -781,6 +781,27 @@ def show(
         typer.echo(format_entity(detail, vault._reference_keys(detail.entity.type)))
 
 
+@app.command()
+def export(
+    types: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Types to export; their subtypes are included (default: every entity).",
+            metavar="[TYPE]...",
+        ),
+    ] = None,
+    body: Annotated[bool, typer.Option("--body", help="Also export the bodies.")] = False,
+) -> None:
+    """Print the vault as one JSON document: entities, fingerprints and validation result."""
+    try:
+        result = Knott.open(".").export(types or None, body=body)
+    except KnottError as error:
+        raise _fail(error) from None
+    typer.echo(_dump(result.model_dump(mode="json")))
+    if not result.validation.ok:
+        raise typer.Exit(EXIT_INVALID)
+
+
 def format_move(result: MoveResult) -> str:
     """What moved, then the rewritten links, then what was left alone (spec 0018)."""
     would = "would " if result.dry_run else ""

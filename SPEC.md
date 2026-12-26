@@ -800,6 +800,7 @@ knott view [PATH]
 knott refs PATH
 knott list [TYPE]
 knott show PATH
+knott export [TYPE]...
 knott mv SOURCE DEST
 knott loops [NAME]
 ```
@@ -1045,6 +1046,17 @@ referenced by
 - **Text.** The header is the path, two spaces and the type, then two spaces and `kid:<uuid>` when the entity has a `kid`. `properties` lists every top-level key except those declared as a reference or a list of references, as `name  value`, values printed as in `list`. `references` lists field, target path, target type, then the relation in parentheses, in columns; a row with no path shows the value as written and the error code where the type would be; a row with a path and no type shows the error code there; a row with a type and an error ends with the error code. `referenced by` holds the output of `refs` from its first group on, indented by two spaces. Sections are separated by a blank line, each under its name; a section with nothing in it is left out. `--body` adds a `body` section last: the name, then the body verbatim from the line after the closing `---`, not indented; a blank body has no section.
 - **`--format json`** prints `{"entity": {path, type, kid, properties}, "references": [{field, relation, value, path, type, kid, error}], "referenced_by": [RefGroup]}`, and `"body"` only with `--body` (`null` when blank). `properties` holds every key, references included.
 
+### `knott export [TYPE]... [--body]`
+
+Prints the vault as one JSON document, for an application that keeps a copy of it. Read-only. The vault is found from the current directory. Each Markdown file is read and parsed once, and validation, resolution, the fingerprint and the body share that read.
+
+- **Which entities.** Those of `list`, ordered by path. With types, the entities whose type is-a one of them (§7), each once. A `TYPE` no concept defines is a usage error that names the known types.
+- **The document** is `{"format": 1, "types", "bodies", "validation", "entities"}`. `format` is the version of the format: it changes when a key is removed or changes its meaning, not when one is added. `types` is the types asked for, sorted, or `null` for the whole vault; `bodies` is whether `--body` was given. `validation` is `{ok, stats, issues}` as from `validate --format json`, always for the whole vault. The document has no timestamp and no absolute path: the same vault gives the same bytes.
+- **An entity** is `{path, type, kid, fingerprint, properties, references, files, body}`, every key always present. The record and `references` are those of `show`. `body` is the body verbatim with `--body`, `null` when blank or not asked for. A file whose frontmatter cannot be read is not an entity; it is in `validation` as `entity-invalid-frontmatter`.
+- **`files`**: every value of a declared file property, at any depth, in schema order: `field`, `value` (as written), `path`, `connector`, `error`. A file in the vault has its vault-relative `path`; one whose extension `accept` does not list keeps it, with `file-extension-mismatch`. A URI of a declared connector has `connector` and no `path`. Any other value has neither, and the `file-*` code `validate` reports. Malformed values give rows as in `references`, with `file-invalid-value`.
+- **`fingerprint`** is `sha256:` and the hexadecimal SHA-256 of the entity's own file, frontmatter and body, as UTF-8 text with `\r\n` read as `\n` and without a byte order mark. It covers the body also without `--body`. It does not cover the path, the resolved targets in `references` and `files`, or the content of the files named there.
+- **Exit codes.** `0` when the vault is valid. `1` when it has issues; the document is still printed in full. With the legacy layout it has the `schema-legacy-layout` issue and no entities, whatever types are given. `2` for no vault or an unknown `TYPE`, with nothing on stdout.
+
 ### `knott mv SOURCE DEST [--dry-run] [--format text|json]`
 
 Moves or renames one Markdown file and rewrites every link the move would break (decision 0013). The second command that edits user files, after `validate --fix`. The vault is found from `SOURCE`, or from the current directory for `kid:`.
@@ -1106,7 +1118,7 @@ Ship an agent instruction document in the repo at `src/knott/_skills/knott/SKILL
 - inheritance: an entity's type is concrete and the most specific that fits, inherited properties and settings count as the type's own, and `extends` is for a real "is a"
 - relation files: how to read their guidance, never to write an inverse, and `relation-cycle`
 - moving: `knott mv` to rename or move a file, never `mv` or `git mv`; `knott refs` before deleting or replacing
-- reading entities: `knott list` to find entities by type and property value, and `knott show` for one entity's properties and links without its body, instead of `grep` and whole-file reads
+- reading entities: `knott list` to find entities by type and property value, and `knott show` for one entity's properties and links without its body, instead of `grep` and whole-file reads; `knott export` only for programs that copy the vault
 
 Typical agent workflow:
 
@@ -1245,6 +1257,7 @@ ontology.connectors                # [ConnectorDefinition(name, description, gui
 refs = vault.refs("concepts/kid.md")   # or "kid:<uuid>"; Refs(entity, groups), see §10
 vault.entities("spec", where={"status": "draft"}, fields=["title"])  # list[EntityRecord]; §14
 vault.show("concepts/kid.md", body=True)  # EntityDetail(entity, references, referenced_by, body)
+vault.export(["spec"], body=True)  # VaultExport(format, types, bodies, validation, entities); §14
 vault.move("specs/a.md", "archive/a.md", dry_run=True)  # MoveResult; writes unless dry_run; §14
 ontology.loops                     # [LoopDefinition(name, description, type, property, stages,
                                    #   exits, guidance, path), …], sorted by name
@@ -1258,6 +1271,8 @@ vault.migrate()                    # MigrateResult(written, removed, list_fields
 `LoopDefinition.stages` and `.exits` are `list[LoopStage(name, needs, guidance)]`. `LoopNeed(kind, property, inverse, relation, type, since)`: `kind` is `property` or `inverse`, `since` is the stage that declares it, and an inverse need with several types is one `LoopNeed` per type. `LoopReport(loop, stages, exits, unplaced)`: `stages` and `exits` are `list[LoopPlacement(stage, entities)]`, empty ones included; `unplaced` and `entities` are `list[LoopEntity(path, kid, title, type, unmet, next, missing_next)]` in path order. `title` is the entity's `title` when its type declares a top-level `string` property of that name and the value is a non-blank string, else the file name. `loops()` does not validate.
 
 `entities(type=None, *, where=None, fields=None)` and `show(path_or_kid, *, body=False)` are `knott list` and `knott show` (§14). `EntityRecord(path, type, kid, properties)`: `properties` is `None` from `entities()` without `fields`; values are Python values as YAML read them (`datetime.date`, not text), with the conversions of §14, and `model_dump(mode="json")` gives the JSON forms. `where` is a mapping, or a sequence of `(key, value)` pairs when one key is given twice; values are typed, not text: an `int` for an integer, an `int` or `float` for a number, a `bool`, a `datetime.date`, a `datetime.datetime`, a `str` for a string, enum option or file, an entity path (resolved against the vault root) or `kid:<uuid>` for a reference, and `None` (or `""`) for "absent". A value of another kind raises `KnottError`, as do the other exit-`2` cases of `knott list`. `EntityDetail(entity, references, referenced_by, body)` holds `OutgoingRef(field, relation, value, path, type, kid, error)` and `RefGroup`s; `show()` raises as `refs()` does.
+
+`export(types=None, *, body=False)` is `knott export` (§14); `types` is one type name or a sequence of them. `VaultExport(format, types, bodies, validation, entities)` holds a `ValidationResult` and `ExportedEntity(path, type, kid, fingerprint, properties, references, files, body)`, with `OutgoingRef`s and `FileValue(field, value, path, connector, error)`s. `model_dump(mode="json")` is the document. It raises `KnottError` for a type no concept defines, and never for validation problems.
 
 `move(source, dest, *, dry_run=False)` is `knott mv` (§14). Relative paths are resolved against the vault root; `source` may be `kid:<uuid>`. `MoveResult(from_, to, kid, dry_run, updated, unchanged, skipped, issues)`, with `UpdatedLink(path, line, field, old, new)`, `UnchangedLink(path, line, field, value, reason)`, `SkippedFile(path, reason)` and `Issue`; `from_` is `from` in `model_dump(mode="json", by_alias=True)`. It raises `PathNotFoundError`, `PathOutsideVaultError` or `KnottError` before anything is written, and `MoveError`, whose `written` lists the files already written, for an I/O error after the first write.
 
